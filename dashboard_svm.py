@@ -1,5 +1,8 @@
 import glob
+import io
 import os
+from pathlib import Path
+
 import joblib
 import librosa
 import matplotlib.pyplot as plt
@@ -13,12 +16,31 @@ st.set_page_config(
     layout="wide",
 )
 
-# Direktori dan path file model serta aset header
-BASE_DIR = r"C:\Users\Ayuning Maretania Q\Documents\Kuliah Magister\Sem Dua\Analisis Data Lanjut\W11"
-DATASET_PATH = os.path.join(BASE_DIR, "id2")
-MODEL_LOGAT_PATH = os.path.join(DATASET_PATH, "model_svm_logat.pkl")
-MODEL_GENDER_PATH = os.path.join(DATASET_PATH, "model_svm_gender.pkl")
-HEADER_IMAGE_PATH = os.path.join(BASE_DIR, "header_dashboard.JPEG")
+# Path relatif terhadap lokasi dashboard_svm.py (jalan di Windows & Streamlit Cloud)
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def resolve_asset(*names: str) -> str:
+    search_dirs = [BASE_DIR, BASE_DIR / "id2", BASE_DIR / "models", BASE_DIR / "assets"]
+    for folder in search_dirs:
+        if not folder.exists():
+            continue
+        for name in names:
+            direct = folder / name
+            if direct.is_file():
+                return str(direct)
+        # Fallback case-insensitive (Linux peka huruf besar-kecil, mis. .jpeg vs .JPEG)
+        wanted = {n.lower() for n in names}
+        for item in folder.iterdir():
+            if item.is_file() and item.name.lower() in wanted:
+                return str(item)
+    return str(BASE_DIR / names[0])
+
+
+DATASET_PATH = str(BASE_DIR / "id2")
+MODEL_LOGAT_PATH = resolve_asset("model_svm_logat.pkl")
+MODEL_GENDER_PATH = resolve_asset("model_svm_gender.pkl")
+HEADER_IMAGE_PATH = resolve_asset("header_dashboard.JPEG", "header_dashboard.jpeg", "header_dashboard.jpg")
 
 MAPPING_LOGAT = {
     "J": "Logat J (Jawa)",
@@ -33,62 +55,64 @@ MAPPING_GENDER = {
     "F": "Female (Perempuan)",
 }
 
-# Styling dark-mode yang selaras dan tetap menyala
+# Tema terang berkontras tinggi (kertas hangat, biru dongker, emas)
 st.markdown(
     """
     <style>
+    .stApp {
+        background-color: #faf8f5;
+        color: #1e293b;
+    }
     .block-container {
         padding-top: 1.4rem;
         padding-bottom: 2rem;
     }
     .header-card {
-        background: linear-gradient(135deg, #131c31 0%, #1b2a4a 100%);
-        border: 1px solid #2b3f66;
-        border-left: 5px solid #38bdf8;
+        background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+        border: 1px solid #1e3a8a;
+        border-left: 5px solid #d97706;
         border-radius: 10px;
         padding: 18px 22px;
         margin-bottom: 18px;
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
     }
     .header-title {
         font-size: 1.5rem;
         font-weight: 700;
-        color: #f8fafc;
+        color: #ffffff;
         margin: 0 0 6px 0;
         letter-spacing: -0.01em;
     }
     .header-subtitle {
         font-size: 0.92rem;
-        color: #cbd5e1;
+        color: #e2e8f0;
         margin: 0;
     }
     div[data-testid="stMetric"] {
-        background: linear-gradient(180deg, #151f34 0%, #111827 100%);
-        border: 1px solid #263654;
-        border-top: 3px solid #38bdf8;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-top: 3px solid #1e3a8a;
         border-radius: 10px;
         padding: 14px 16px;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
     }
     div[data-testid="stMetric"] label {
-        color: #94a3b8 !important;
+        color: #475569 !important;
         font-weight: 600;
     }
     div[data-testid="stMetric"] [data-testid="stMetricValue"] {
-        color: #f8fafc !important;
+        color: #0f172a !important;
         font-weight: 700;
     }
     div[data-testid="stDataFrame"] {
-        border: 1px solid #263654;
+        border: 1px solid #cbd5e1;
         border-radius: 10px;
         overflow: hidden;
     }
     .stTabs [data-baseweb="tab"] {
-        color: #cbd5e1;
+        color: #334155;
         font-weight: 600;
     }
     .stTabs [aria-selected="true"] {
-        color: #38bdf8 !important;
+        color: #1e3a8a !important;
     }
     </style>
     """,
@@ -96,29 +120,29 @@ st.markdown(
 )
 
 
-def set_dark_matplotlib_style():
+def set_light_matplotlib_style():
     plt.rcParams.update(
         {
-            "figure.facecolor": "#111827",
-            "axes.facecolor": "#151f34",
-            "axes.edgecolor": "#334155",
-            "axes.labelcolor": "#e2e8f0",
-            "xtick.color": "#cbd5e1",
-            "ytick.color": "#cbd5e1",
-            "text.color": "#f8fafc",
-            "grid.color": "#334155",
+            "figure.facecolor": "#ffffff",
+            "axes.facecolor": "#ffffff",
+            "axes.edgecolor": "#cbd5e1",
+            "axes.labelcolor": "#1e293b",
+            "xtick.color": "#334155",
+            "ytick.color": "#334155",
+            "text.color": "#0f172a",
+            "grid.color": "#e2e8f0",
             "grid.linestyle": "--",
-            "grid.alpha": 0.45,
+            "grid.alpha": 0.8,
         }
     )
 
 
-set_dark_matplotlib_style()
+set_light_matplotlib_style()
 
 
 @st.cache_resource
 def load_svm_model(model_path: str):
-    if os.path.exists(model_path):
+    if os.path.isfile(model_path):
         return joblib.load(model_path)
     return None
 
@@ -126,11 +150,16 @@ def load_svm_model(model_path: str):
 @st.cache_data
 def build_audio_index(base_dir: str) -> dict:
     index_map = {}
-    if os.path.exists(base_dir):
+    if os.path.isdir(base_dir):
         for p in glob.glob(os.path.join(base_dir, "**", "*.wav"), recursive=True):
             audio_id = os.path.splitext(os.path.basename(p))[0]
             index_map[audio_id] = p
     return index_map
+
+
+def load_audio_bytes(source, sr: int = 16000):
+    raw = source.getvalue() if hasattr(source, "getvalue") else source.read()
+    return librosa.load(io.BytesIO(raw), sr=sr)
 
 
 def ekstrak_fitur_dari_audio(y: np.ndarray, sr: int = 16000, n_mfcc: int = 40) -> np.ndarray:
@@ -191,19 +220,12 @@ def render_prediction_output(fitur: np.ndarray, svm_logat, svm_gender, true_code
             st.dataframe(df_prob_gender, use_container_width=True, hide_index=True)
 
 
-# Muat model dan indeks audio
 svm_logat = load_svm_model(MODEL_LOGAT_PATH)
 svm_gender = load_svm_model(MODEL_GENDER_PATH)
 audio_index = build_audio_index(DATASET_PATH)
 
-# Header Dashboard + Slot Gambar Header
-if os.path.exists(HEADER_IMAGE_PATH):
+if os.path.isfile(HEADER_IMAGE_PATH):
     st.image(HEADER_IMAGE_PATH, use_container_width=True)
-else:
-    with st.expander("Pengaturan Gambar Header", expanded=False):
-        st.caption(
-            f"Letakkan file gambar header di `{HEADER_IMAGE_PATH}` agar otomatis tampil di bagian atas dashboard."
-        )
 
 st.markdown(
     """
@@ -219,16 +241,19 @@ st.markdown(
 )
 
 if svm_logat is None:
-    st.error(f"File `model_svm_logat.pkl` tidak ditemukan di `{MODEL_LOGAT_PATH}`.")
+    found_files = sorted(p.name for p in BASE_DIR.iterdir())
+    st.error(
+        f"File `model_svm_logat.pkl` tidak ditemukan. "
+        f"Isi folder `{BASE_DIR.name}` saat ini: `{found_files}`"
+    )
     st.stop()
 
 if svm_gender is None:
     st.warning(
-        f"File `model_svm_gender.pkl` belum ditemukan di `{MODEL_GENDER_PATH}`. "
-        "Prediksi logat tetap aktif; simpan model SVM gender dari notebook untuk mengaktifkan prediksi gender."
+        "File `model_svm_gender.pkl` belum ditemukan di repo. "
+        "Prediksi logat tetap aktif."
     )
 
-# Sidebar Navigasi
 st.sidebar.title("Navigasi")
 menu = st.sidebar.radio(
     "Pilih Halaman:",
@@ -274,7 +299,7 @@ if menu == "1. Ringkasan & Sebaran Data":
 
     with col_right:
         fig, ax = plt.subplots(figsize=(6.5, 3.8))
-        sns.barplot(data=df_dist, x="Kode", y="Jumlah Train", color="#38bdf8", ax=ax)
+        sns.barplot(data=df_dist, x="Kode", y="Jumlah Train", color="#1e3a8a", ax=ax)
         ax.set_title("Distribusi Sampel Data Latih per Kelas Logat", fontsize=11, fontweight="bold")
         ax.set_xlabel("Kode Logat")
         ax.set_ylabel("Jumlah Sampel")
@@ -322,7 +347,7 @@ elif menu == "2. Evaluasi Model SVM":
             }
         )
         fig, ax = plt.subplots(figsize=(6, 3.6))
-        sns.barplot(data=comp_df, x="Akurasi (%)", y="Model", color="#22d3ee", ax=ax)
+        sns.barplot(data=comp_df, x="Akurasi (%)", y="Model", color="#b45309", ax=ax)
         ax.set_xlim(95, 100)
         ax.set_title("Akurasi Data Test per Algoritma", fontsize=11, fontweight="bold")
         ax.grid(axis="x")
@@ -338,6 +363,11 @@ elif menu == "3. Prediksi Audio Interaktif":
     )
 
     with tab_id:
+        if not audio_index:
+            st.info(
+                "Tidak ada sampel `.wav` di folder `id2/` repo. "
+                "Gunakan tab **Unggah File Audio (.wav)** atau **Rekam Suara Langsung**."
+            )
         default_id = "ID2LM010R-0001" if "ID2LM010R-0001" in audio_index else (next(iter(audio_index), ""))
         audio_id_input = st.text_input("Masukkan Audio ID:", value=default_id).strip()
 
@@ -345,7 +375,7 @@ elif menu == "3. Prediksi Audio Interaktif":
             if not audio_id_input:
                 st.warning("Silakan masukkan Audio ID terlebih dahulu.")
             elif audio_id_input not in audio_index:
-                st.error(f"Audio ID `{audio_id_input}` tidak ditemukan di dalam `{DATASET_PATH}`.")
+                st.error(f"Audio ID `{audio_id_input}` tidak ditemukan di folder `id2/`.")
             else:
                 file_path = audio_index[audio_id_input]
                 st.audio(file_path)
@@ -361,9 +391,15 @@ elif menu == "3. Prediksi Audio Interaktif":
             st.audio(uploaded_file)
             if st.button("Jalankan Prediksi File", key="btn_pred_upload", type="primary"):
                 with st.spinner("Mengekstrak MFCC dan memprediksi dengan SVM..."):
-                    y, sr = librosa.load(uploaded_file, sr=16000)
-                    fitur = ekstrak_fitur_dari_audio(y, sr=sr)
-                    render_prediction_output(fitur, svm_logat, svm_gender, true_code=None)
+                    try:
+                        y, sr = load_audio_bytes(uploaded_file, sr=16000)
+                        if len(y) == 0:
+                            st.error("Isi audio kosong.")
+                        else:
+                            fitur = ekstrak_fitur_dari_audio(y, sr=sr)
+                            render_prediction_output(fitur, svm_logat, svm_gender, true_code=None)
+                    except Exception as exc:
+                        st.error(f"Gagal membaca file audio: {exc}")
 
     with tab_record:
         st.info("Klik ikon mikrofon di bawah untuk mulai merekam tuturan bahasa Indonesia (disarankan durasi 2–5 detik), lalu klik berhenti.")
@@ -373,9 +409,12 @@ elif menu == "3. Prediksi Audio Interaktif":
             st.audio(recorded_audio)
             if st.button("Jalankan Prediksi Rekaman", key="btn_pred_record", type="primary"):
                 with st.spinner("Memproses rekaman mikrofon, mengekstrak MFCC, dan memprediksi..."):
-                    y, sr = librosa.load(recorded_audio, sr=16000)
-                    if len(y) == 0:
-                        st.error("Audio rekaman kosong. Silakan ulangi perekaman.")
-                    else:
-                        fitur = ekstrak_fitur_dari_audio(y, sr=sr)
-                        render_prediction_output(fitur, svm_logat, svm_gender, true_code=None)
+                    try:
+                        y, sr = load_audio_bytes(recorded_audio, sr=16000)
+                        if len(y) == 0:
+                            st.error("Audio rekaman kosong. Silakan ulangi perekaman.")
+                        else:
+                            fitur = ekstrak_fitur_dari_audio(y, sr=sr)
+                            render_prediction_output(fitur, svm_logat, svm_gender, true_code=None)
+                    except Exception as exc:
+                        st.error(f"Gagal memproses rekaman: {exc}")
