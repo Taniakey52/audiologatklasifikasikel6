@@ -1,0 +1,9 @@
+streamlit>=1.40.0
+joblib
+librosa
+soundfile
+matplotlib
+numpy
+pandas
+seaborn
+scikit-learn
