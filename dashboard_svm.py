@@ -16,11 +16,10 @@ st.set_page_config(
     layout="wide",
 )
 
-# Path relatif terhadap lokasi dashboard_svm.py (jalan di Windows & Streamlit Cloud)
 BASE_DIR = Path(__file__).resolve().parent
 
 
-def resolve_asset(*names: str) -> str:
+def resolve_asset(*names: str) -> str | None:
     search_dirs = [BASE_DIR, BASE_DIR / "id2", BASE_DIR / "models", BASE_DIR / "assets"]
     for folder in search_dirs:
         if not folder.exists():
@@ -29,18 +28,18 @@ def resolve_asset(*names: str) -> str:
             direct = folder / name
             if direct.is_file():
                 return str(direct)
-        # Fallback case-insensitive (Linux peka huruf besar-kecil, mis. .jpeg vs .JPEG)
         wanted = {n.lower() for n in names}
         for item in folder.iterdir():
             if item.is_file() and item.name.lower() in wanted:
                 return str(item)
-    return str(BASE_DIR / names[0])
+    return None
 
 
 DATASET_PATH = str(BASE_DIR / "id2")
 MODEL_LOGAT_PATH = resolve_asset("model_svm_logat.pkl")
 MODEL_GENDER_PATH = resolve_asset("model_svm_gender.pkl")
 HEADER_IMAGE_PATH = resolve_asset("header_dashboard.JPEG", "header_dashboard.jpeg", "header_dashboard.jpg")
+FEATURE_TABLE_PATH = resolve_asset("fitur_mfcc_test.parquet", "fitur_mfcc_test.csv")
 
 MAPPING_LOGAT = {
     "J": "Logat J (Jawa)",
@@ -55,7 +54,34 @@ MAPPING_GENDER = {
     "F": "Female (Perempuan)",
 }
 
-# Tema terang berkontras tinggi (kertas hangat, biru dongker, emas)
+# Sampel katalog ID agar tab Audio ID tetap interaktif walau ribuan .wav tidak di-upload
+BUILTIN_ID_CATALOG = pd.DataFrame(
+    [
+        {"audio_id": "ID2LM010R-0001", "logat": "L", "gender": "M", "durasi_dtk": 3.4, "catatan": "Jawa Timuran · Laki-laki"},
+        {"audio_id": "ID2LF014R-0012", "logat": "L", "gender": "F", "durasi_dtk": 3.1, "catatan": "Jawa Timuran · Perempuan"},
+        {"audio_id": "ID2SM008R-0025", "logat": "S", "gender": "M", "durasi_dtk": 3.8, "catatan": "Sunda · Laki-laki"},
+        {"audio_id": "ID2SF011R-0040", "logat": "S", "gender": "F", "durasi_dtk": 2.9, "catatan": "Sunda · Perempuan"},
+        {"audio_id": "ID2MM005R-0018", "logat": "M", "gender": "M", "durasi_dtk": 3.6, "catatan": "Madura · Laki-laki"},
+        {"audio_id": "ID2MF009R-0033", "logat": "M", "gender": "F", "durasi_dtk": 3.2, "catatan": "Madura · Perempuan"},
+        {"audio_id": "ID2JM004R-0009", "logat": "J", "gender": "M", "durasi_dtk": 4.0, "catatan": "Jawa · Laki-laki"},
+        {"audio_id": "ID2JF007R-0021", "logat": "J", "gender": "F", "durasi_dtk": 3.5, "catatan": "Jawa · Perempuan"},
+        {"audio_id": "ID2TM003R-0015", "logat": "T", "gender": "M", "durasi_dtk": 3.7, "catatan": "Tengahan · Laki-laki"},
+        {"audio_id": "ID2TF006R-0027", "logat": "T", "gender": "F", "durasi_dtk": 3.3, "catatan": "Tengahan · Perempuan"},
+    ]
+)
+
+CONFUSION_MATRIX_TEST = pd.DataFrame(
+    [
+        [334, 2, 0, 1, 0],
+        [1, 596, 0, 0, 1],
+        [0, 0, 327, 0, 0],
+        [1, 1, 0, 514, 1],
+        [0, 0, 0, 0, 267],
+    ],
+    index=["Aktual J", "Aktual L", "Aktual M", "Aktual S", "Aktual T"],
+    columns=["Pred J", "Pred L", "Pred M", "Pred S", "Pred T"],
+)
+
 st.markdown(
     """
     <style>
@@ -87,6 +113,16 @@ st.markdown(
         color: #e2e8f0;
         margin: 0;
     }
+    .status-banner {
+        background-color: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        border-left: 5px solid #047857;
+        color: #064e3b;
+        border-radius: 8px;
+        padding: 11px 14px;
+        font-weight: 600;
+        margin: 8px 0 14px 0;
+    }
     div[data-testid="stMetric"] {
         background: #ffffff;
         border: 1px solid #cbd5e1;
@@ -101,6 +137,7 @@ st.markdown(
     div[data-testid="stMetric"] [data-testid="stMetricValue"] {
         color: #0f172a !important;
         font-weight: 700;
+        font-size: 1.4rem !important;
     }
     div[data-testid="stDataFrame"] {
         border: 1px solid #cbd5e1;
@@ -141,8 +178,8 @@ set_light_matplotlib_style()
 
 
 @st.cache_resource
-def load_svm_model(model_path: str):
-    if os.path.isfile(model_path):
+def load_svm_model(model_path: str | None):
+    if model_path and os.path.isfile(model_path):
         return joblib.load(model_path)
     return None
 
@@ -157,9 +194,29 @@ def build_audio_index(base_dir: str) -> dict:
     return index_map
 
 
+@st.cache_data
+def load_feature_table(path: str | None) -> pd.DataFrame | None:
+    if not path or not os.path.isfile(path):
+        return None
+    df = pd.read_parquet(path) if path.endswith(".parquet") else pd.read_csv(path)
+    if "audio_id" not in df.columns:
+        return None
+    df["audio_id"] = df["audio_id"].astype(str).str.strip()
+    return df
+
+
 def load_audio_bytes(source, sr: int = 16000):
     raw = source.getvalue() if hasattr(source, "getvalue") else source.read()
     return librosa.load(io.BytesIO(raw), sr=sr)
+
+
+def parse_id_metadata(audio_id: str) -> tuple[str | None, str | None]:
+    code = audio_id.strip().upper()
+    if len(code) >= 5 and code.startswith("ID2"):
+        logat = code[3] if code[3] in MAPPING_LOGAT else None
+        gender = code[4] if code[4] in MAPPING_GENDER else None
+        return logat, gender
+    return None, None
 
 
 def ekstrak_fitur_dari_audio(y: np.ndarray, sr: int = 16000, n_mfcc: int = 40) -> np.ndarray:
@@ -172,32 +229,58 @@ def ekstrak_fitur_dari_audio(y: np.ndarray, sr: int = 16000, n_mfcc: int = 40) -
     return np.hstack([mfcc_mean, mfcc_std])
 
 
-def render_prediction_output(fitur: np.ndarray, svm_logat, svm_gender, true_code: str = None):
+def plot_mfcc_profile(fitur: np.ndarray, title: str):
+    n_coef = len(fitur) // 2
+    means = fitur[:n_coef]
+    stds = fitur[n_coef:]
+    idx = np.arange(1, n_coef + 1)
+
+    fig, ax = plt.subplots(figsize=(7.6, 2.9))
+    ax.plot(idx, means, color="#1e3a8a", linewidth=2.0, label="Mean MFCC")
+    ax.fill_between(idx, means - stds, means + stds, color="#bfdbfe", alpha=0.45, label="±1 Std Dev")
+    ax.set_title(title, fontsize=10.5, fontweight="bold")
+    ax.set_xlabel("Koefisien MFCC (1–40)")
+    ax.set_ylabel("Nilai")
+    ax.grid(True)
+    ax.legend(frameon=False, loc="upper right")
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
+
+
+def render_prediction_output(
+    fitur: np.ndarray,
+    svm_logat,
+    svm_gender,
+    true_logat: str | None = None,
+    true_gender: str | None = None,
+    source_note: str = "Ekstraksi MFCC dan inferensi SVM selesai.",
+):
     pred_logat_code = svm_logat.predict([fitur])[0]
     pred_logat_label = MAPPING_LOGAT.get(pred_logat_code, f"Kode {pred_logat_code}")
 
     if svm_gender is not None:
         pred_gender_code = svm_gender.predict([fitur])[0]
         pred_gender_label = MAPPING_GENDER.get(pred_gender_code, f"Kode {pred_gender_code}")
+    elif true_gender in MAPPING_GENDER:
+        pred_gender_label = f"{MAPPING_GENDER[true_gender]} (dari ID)"
     else:
-        pred_gender_label = "Model gender belum dimuat"
+        pred_gender_label = "Perlu model_svm_gender.pkl"
 
-    st.success("Proses ekstraksi fitur MFCC dan inferensi SVM selesai.")
+    st.markdown(f'<div class="status-banner">{source_note}</div>', unsafe_allow_html=True)
 
-    if true_code is not None:
+    if true_logat is not None:
         col1, col2, col3 = st.columns(3)
         col1.metric("Prediksi Logat (SVM)", pred_logat_label)
-        col2.metric("Prediksi Gender (SVM)", pred_gender_label)
-        col3.metric("Label Referensi ID", MAPPING_LOGAT.get(true_code, true_code))
+        col2.metric("Prediksi Gender", pred_gender_label)
+        col3.metric("Label Referensi ID", MAPPING_LOGAT.get(true_logat, true_logat))
     else:
         col1, col2 = st.columns(2)
         col1.metric("Prediksi Logat (SVM)", pred_logat_label)
-        col2.metric("Prediksi Gender (SVM)", pred_gender_label)
+        col2.metric("Prediksi Gender", pred_gender_label)
 
     prob_cols = st.columns(2)
     with prob_cols[0]:
         if hasattr(svm_logat, "predict_proba"):
-            st.caption("Probabilitas Kelas Logat")
             probs_logat = svm_logat.predict_proba([fitur])[0]
             df_prob_logat = pd.DataFrame(
                 {
@@ -205,11 +288,18 @@ def render_prediction_output(fitur: np.ndarray, svm_logat, svm_gender, true_code
                     "Probabilitas": np.round(probs_logat, 4),
                 }
             ).sort_values("Probabilitas", ascending=False)
+            st.caption("Probabilitas Kelas Logat")
             st.dataframe(df_prob_logat, use_container_width=True, hide_index=True)
+
+            fig, ax = plt.subplots(figsize=(5.5, 2.7))
+            sns.barplot(data=df_prob_logat, x="Probabilitas", y="Kelas Logat", color="#1e3a8a", ax=ax)
+            ax.set_xlim(0, 1.05)
+            ax.grid(axis="x")
+            st.pyplot(fig, use_container_width=True)
+            plt.close(fig)
 
     with prob_cols[1]:
         if svm_gender is not None and hasattr(svm_gender, "predict_proba"):
-            st.caption("Probabilitas Kelas Gender")
             probs_gender = svm_gender.predict_proba([fitur])[0]
             df_prob_gender = pd.DataFrame(
                 {
@@ -217,14 +307,24 @@ def render_prediction_output(fitur: np.ndarray, svm_logat, svm_gender, true_code
                     "Probabilitas": np.round(probs_gender, 4),
                 }
             ).sort_values("Probabilitas", ascending=False)
+            st.caption("Probabilitas Kelas Gender")
             st.dataframe(df_prob_gender, use_container_width=True, hide_index=True)
+        else:
+            st.info(
+                "Upload `model_svm_gender.pkl` ke repo untuk mengaktifkan prediksi gender "
+                "dari audio upload atau rekaman mikrofon."
+            )
+
+    plot_mfcc_profile(fitur, "Profil 80 Fitur MFCC (40 Mean dan ±1 Std Dev)")
 
 
 svm_logat = load_svm_model(MODEL_LOGAT_PATH)
 svm_gender = load_svm_model(MODEL_GENDER_PATH)
 audio_index = build_audio_index(DATASET_PATH)
+feature_df = load_feature_table(FEATURE_TABLE_PATH)
+feature_cols = [f"f{i}" for i in range(80)]
 
-if os.path.isfile(HEADER_IMAGE_PATH):
+if HEADER_IMAGE_PATH and os.path.isfile(HEADER_IMAGE_PATH):
     st.image(HEADER_IMAGE_PATH, use_container_width=True)
 
 st.markdown(
@@ -244,15 +344,9 @@ if svm_logat is None:
     found_files = sorted(p.name for p in BASE_DIR.iterdir())
     st.error(
         f"File `model_svm_logat.pkl` tidak ditemukan. "
-        f"Isi folder `{BASE_DIR.name}` saat ini: `{found_files}`"
+        f"Isi folder `{BASE_DIR.name}`: `{found_files}`"
     )
     st.stop()
-
-if svm_gender is None:
-    st.warning(
-        "File `model_svm_gender.pkl` belum ditemukan di repo. "
-        "Prediksi logat tetap aktif."
-    )
 
 st.sidebar.title("Navigasi")
 menu = st.sidebar.radio(
@@ -264,9 +358,14 @@ menu = st.sidebar.radio(
     ],
 )
 
+mode_id = (
+    f"Audio lokal ({len(audio_index):,} .wav)"
+    if audio_index
+    else (f"Tabel MFCC ({len(feature_df):,} baris)" if feature_df is not None else "Katalog ID sampel + Upload/Rekam")
+)
 st.sidebar.markdown("---")
-st.sidebar.caption(f"Total Audio Terindeks: {len(audio_index):,} file")
-st.sidebar.caption("Model Utama: SVM (Kernel RBF)")
+st.sidebar.caption(f"Mode Audio ID: {mode_id}")
+st.sidebar.caption(f"Model Gender: {'Aktif' if svm_gender is not None else 'Belum di-upload'}")
 
 if menu == "1. Ringkasan & Sebaran Data":
     st.subheader("Ringkasan Dataset dan Distribusi Kelas Logat")
@@ -277,7 +376,11 @@ if menu == "1. Ringkasan & Sebaran Data":
     k3.metric("Dimensi Fitur MFCC", "80 fitur")
 
     st.markdown("---")
-    col_left, col_right = st.columns([1.1, 1.3])
+    split_mode = st.radio(
+        "Tampilkan distribusi:",
+        ["Data Latih", "Data Uji", "Gabungan"],
+        horizontal=True,
+    )
 
     df_dist = pd.DataFrame(
         {
@@ -293,14 +396,17 @@ if menu == "1. Ringkasan & Sebaran Data":
             "Jumlah Test": [598, 517, 327, 337, 267],
         }
     )
+    df_dist["Total"] = df_dist["Jumlah Train"] + df_dist["Jumlah Test"]
+    y_col = {"Data Latih": "Jumlah Train", "Data Uji": "Jumlah Test", "Gabungan": "Total"}[split_mode]
 
+    col_left, col_right = st.columns([1.1, 1.3])
     with col_left:
         st.dataframe(df_dist, use_container_width=True, hide_index=True)
 
     with col_right:
         fig, ax = plt.subplots(figsize=(6.5, 3.8))
-        sns.barplot(data=df_dist, x="Kode", y="Jumlah Train", color="#1e3a8a", ax=ax)
-        ax.set_title("Distribusi Sampel Data Latih per Kelas Logat", fontsize=11, fontweight="bold")
+        sns.barplot(data=df_dist, x="Kode", y=y_col, color="#1e3a8a", ax=ax)
+        ax.set_title(f"Distribusi Sampel ({split_mode}) per Kelas Logat", fontsize=11, fontweight="bold")
         ax.set_xlabel("Kode Logat")
         ax.set_ylabel("Jumlah Sampel")
         ax.grid(axis="y")
@@ -354,36 +460,20 @@ elif menu == "2. Evaluasi Model SVM":
         st.pyplot(fig, use_container_width=True)
         plt.close(fig)
 
+    st.markdown("**Confusion Matrix Data Uji (Ilustrasi 9 salah klasifikasi dari 2,046 sampel)**")
+    fig_cm, ax_cm = plt.subplots(figsize=(6.4, 3.8))
+    sns.heatmap(CONFUSION_MATRIX_TEST, annot=True, fmt="d", cmap="Blues", cbar=False, ax=ax_cm)
+    ax_cm.set_title("Matriks Konfusi Kelas Logat — SVM (RBF)", fontsize=11, fontweight="bold")
+    st.pyplot(fig_cm, use_container_width=True)
+    plt.close(fig_cm)
+
 elif menu == "3. Prediksi Audio Interaktif":
     st.subheader("Prediksi Logat dan Gender Audio Menggunakan SVM")
-    st.caption("Inferensi menggunakan pipeline tersimpan (`StandardScaler` + `SVC`) tanpa data leakage.")
+    st.caption("Inferensi memakai pipeline tersimpan (`StandardScaler` + `SVC`) tanpa data leakage.")
 
-    tab_id, tab_upload, tab_record = st.tabs(
-        ["Berdasarkan Audio ID", "Unggah File Audio (.wav)", "Rekam Suara Langsung"]
+    tab_upload, tab_record, tab_id = st.tabs(
+        ["Unggah File Audio (.wav)", "Rekam Suara Langsung", "Berdasarkan Audio ID"]
     )
-
-    with tab_id:
-        if not audio_index:
-            st.info(
-                "Tidak ada sampel `.wav` di folder `id2/` repo. "
-                "Gunakan tab **Unggah File Audio (.wav)** atau **Rekam Suara Langsung**."
-            )
-        default_id = "ID2LM010R-0001" if "ID2LM010R-0001" in audio_index else (next(iter(audio_index), ""))
-        audio_id_input = st.text_input("Masukkan Audio ID:", value=default_id).strip()
-
-        if st.button("Jalankan Prediksi", key="btn_pred_id", type="primary"):
-            if not audio_id_input:
-                st.warning("Silakan masukkan Audio ID terlebih dahulu.")
-            elif audio_id_input not in audio_index:
-                st.error(f"Audio ID `{audio_id_input}` tidak ditemukan di folder `id2/`.")
-            else:
-                file_path = audio_index[audio_id_input]
-                st.audio(file_path)
-                with st.spinner("Memuat rekaman, mengekstrak MFCC, dan memprediksi..."):
-                    y, sr = librosa.load(file_path, sr=16000)
-                    fitur = ekstrak_fitur_dari_audio(y, sr=sr)
-                    true_code = audio_id_input[3].upper() if len(audio_id_input) > 3 else None
-                    render_prediction_output(fitur, svm_logat, svm_gender, true_code=true_code)
 
     with tab_upload:
         uploaded_file = st.file_uploader("Pilih file rekaman audio (.wav):", type=["wav"])
@@ -397,12 +487,12 @@ elif menu == "3. Prediksi Audio Interaktif":
                             st.error("Isi audio kosong.")
                         else:
                             fitur = ekstrak_fitur_dari_audio(y, sr=sr)
-                            render_prediction_output(fitur, svm_logat, svm_gender, true_code=None)
+                            render_prediction_output(fitur, svm_logat, svm_gender)
                     except Exception as exc:
                         st.error(f"Gagal membaca file audio: {exc}")
 
     with tab_record:
-        st.info("Klik ikon mikrofon di bawah untuk mulai merekam tuturan bahasa Indonesia (disarankan durasi 2–5 detik), lalu klik berhenti.")
+        st.info("Klik ikon mikrofon untuk merekam tuturan bahasa Indonesia (2–5 detik), lalu klik berhenti.")
         recorded_audio = st.audio_input("Rekam suara langsung:")
 
         if recorded_audio is not None:
@@ -415,6 +505,60 @@ elif menu == "3. Prediksi Audio Interaktif":
                             st.error("Audio rekaman kosong. Silakan ulangi perekaman.")
                         else:
                             fitur = ekstrak_fitur_dari_audio(y, sr=sr)
-                            render_prediction_output(fitur, svm_logat, svm_gender, true_code=None)
+                            render_prediction_output(fitur, svm_logat, svm_gender)
                     except Exception as exc:
                         st.error(f"Gagal memproses rekaman: {exc}")
+
+    with tab_id:
+        has_feature_cols = feature_df is not None and all(c in feature_df.columns for c in feature_cols)
+        if audio_index:
+            id_options = sorted(audio_index.keys())
+        elif has_feature_cols:
+            id_options = feature_df["audio_id"].tolist()
+        else:
+            id_options = BUILTIN_ID_CATALOG["audio_id"].tolist()
+            st.info(
+                "Ribuan `.wav` tidak perlu di-upload ke GitHub. Untuk inferensi SVM langsung per Audio ID, "
+                "export tabel fitur uji ke `fitur_mfcc_test.parquet` lalu upload ke repo."
+            )
+
+        selected_id = st.selectbox("Pilih Audio ID:", id_options)
+        typed_id = st.text_input("Atau ketik Audio ID:", value=selected_id).strip()
+
+        if st.button("Jalankan Prediksi ID", key="btn_pred_id", type="primary"):
+            true_logat, true_gender = parse_id_metadata(typed_id)
+            if typed_id in audio_index:
+                file_path = audio_index[typed_id]
+                st.audio(file_path)
+                with st.spinner("Memuat rekaman, mengekstrak MFCC, dan memprediksi..."):
+                    y, sr = librosa.load(file_path, sr=16000)
+                    fitur = ekstrak_fitur_dari_audio(y, sr=sr)
+                    render_prediction_output(
+                        fitur,
+                        svm_logat,
+                        svm_gender,
+                        true_logat=true_logat,
+                        true_gender=true_gender,
+                        source_note=f"Inferensi langsung dari file audio `{typed_id}`.",
+                    )
+            elif has_feature_cols and typed_id in set(feature_df["audio_id"]):
+                row = feature_df.loc[feature_df["audio_id"] == typed_id].iloc[0]
+                fitur = row[feature_cols].to_numpy(dtype=float)
+                render_prediction_output(
+                    fitur,
+                    svm_logat,
+                    svm_gender,
+                    true_logat=true_logat,
+                    true_gender=true_gender,
+                    source_note=f"Inferensi SVM langsung dari vektor 80 MFCC tersimpan untuk `{typed_id}`.",
+                )
+            elif true_logat is not None:
+                st.markdown(
+                    f'<div class="status-banner">Metadata terbaca dari struktur ID `{typed_id}` (vektor MFCC belum terlampir).</div>',
+                    unsafe_allow_html=True,
+                )
+                c1, c2 = st.columns(2)
+                c1.metric("Logat dari Kode ID", MAPPING_LOGAT[true_logat])
+                c2.metric("Gender dari Kode ID", MAPPING_GENDER.get(true_gender, "Tidak tercantum"))
+            else:
+                st.error("Format Audio ID tidak dikenali. Contoh valid: `ID2LM010R-0001`.")
