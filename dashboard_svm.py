@@ -525,7 +525,7 @@ st.markdown(
         <h1 class="hero-title">Klasifikasi Logat &amp; Gender Nusantara (SVM)</h1>
         <p class="hero-sub">
             Ekstraksi 80 fitur MFCC (40 Mean + 40 Std Dev) pada tuturan bahasa Indonesia ·
-            Ayuning Maretania Qurbani (NRP 6003252001)
+            Kelompok 6 Auning Riska Rifdah
         </p>
         <div class="chip-row">
             <span class="chip">Model Logat: {logat_folder}</span>
